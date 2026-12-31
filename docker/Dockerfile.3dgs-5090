@@ -1,0 +1,72 @@
+# syntax=docker/dockerfile:1.7
+# High-Quality 3D Gaussian Splatting Trainer for RTX 5090 (32 GB VRAM, Blackwell sm_120)
+# Core stack: NVIDIA 3DGRUT (3DGRT Ray-Tracing + 3DGUT Hybrid + PPISP + USDZ)
+#           + gsplat 1.5.3 (MCMC + 2DGS + Bilateral Grid) + pycolmap + COLMAP + PlayCanvas splat-transform
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
+
+ENV CUDA_VERSION=12.8.1 \
+    CUDA_HOME=/usr/local/cuda \
+    DEBIAN_FRONTEND=noninteractive \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video \
+    EGL_PLATFORM=surfaceless \
+    FORCE_CUDA=1 \
+    TORCH_CUDA_ARCH_LIST="8.9;9.0;12.0+PTX" \
+    TCNN_CUDA_ARCHITECTURES="89;120" \
+    MAX_JOBS=4 \
+    UV_NO_CACHE=1 \
+    UV_LINK_MODE=copy \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates build-essential cmake ninja-build git curl wget unzip zstd xz-utils \
+    ffmpeg rclone colmap xvfb \
+    libgl1 libgl1-mesa-dev libglib2.0-0 libegl1 libxrender1 libxext6 libsm6 libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
+# Install uv and Node.js 22 LTS + PlayCanvas splat-transform (.ply -> .sog / .compressed.ply)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+RUN curl -fsSL https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz \
+    | tar -xJ -C /usr/local --strip-components=1 \
+ && npm install -g @playcanvas/splat-transform \
+ && npm cache clean --force
+
+# 1. NVIDIA 3DGRUT (3DGRT ray-traced Gaussians + 3DGUT hybrid + Kaolin cu128 wheel + tiny-cuda-nn + PPISP + Fused-SSIM + USDZ)
+RUN git clone --depth 1 https://github.com/nv-tlabs/3dgrut.git /opt/3dgrut \
+ && cd /opt/3dgrut \
+ && bash ./install_env_uv.sh 3dgrut \
+ && rm -rf /root/.cache /tmp/*
+
+# 2. Layer gsplat 1.5.3 (MCMC + 2DGS + Bilateral Grid) + pycolmap + nerfview onto the same cu128 venv (zero PyTorch duplication)
+RUN git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gsplat \
+ && uv pip install --python /opt/3dgrut/.venv/bin/python --no-cache \
+    -c /opt/3dgrut/.venv/constraints.txt \
+    --extra-index-url https://download.pytorch.org/whl/cu128 \
+    "gsplat==1.5.3" \
+    "pycolmap>=3.10.0" \
+    "tyro>=0.8.8" \
+    "splines" \
+    "tensorly" \
+    "imageio[ffmpeg]" \
+    "git+https://github.com/nerfstudio-project/nerfview@4538024fe0d15fd1a0e4d760f3695fc44ca72787" \
+ && uv pip install --python /opt/3dgrut/.venv/bin/python --no-cache --no-build-isolation \
+    -c /opt/3dgrut/.venv/constraints.txt \
+    "git+https://github.com/harry7557558/fused-bilagrid@49f0ef06c9f81810fb9b5dd9027cf1844950cc16" \
+ && rm -rf /root/.cache /tmp/*
+
+ENV VIRTUAL_ENV=/opt/3dgrut/.venv \
+    PATH="/opt/3dgrut/.venv/bin:${PATH}"
+
+COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
+COPY common/wave-3dgs-help.sh /usr/local/bin/wave-3dgs-help
+RUN chmod +x /opt/wave-entrypoint.sh /usr/local/bin/wave-3dgs-help
+
+# Build-time import & CLI smoke verification (no GPU required)
+RUN python -c "import torch, kaolin, ppisp, fused_ssim, fused_bilagrid, gsplat, pycolmap, pxr.Usd, viser; print('3DGS_5090_OK', torch.__version__, gsplat.__version__)" \
+ && splat-transform --version \
+ && ffmpeg -version | head -n 1 \
+ && colmap -h | head -n 2
+
+WORKDIR /workspace
+ENTRYPOINT ["/opt/wave-entrypoint.sh"]
+CMD ["/bin/bash"]

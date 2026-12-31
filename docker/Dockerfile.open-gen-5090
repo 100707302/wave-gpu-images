@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1.7
+# RTX 5090 (32 GB VRAM) Open-Source Image, Video & 3D Generation Workbench
+# Ready for: FLUX.2, Qwen-Image / Qwen-Image-Edit, Z-Image-Turbo, HiDream, Wan 2.2, LTX-2, TRELLIS.2, Hunyuan3D-2
+# Note: Seedream 5.5 is closed-source API-only; use this image for uncensored/zero-per-image-cost open models.
+FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_BREAK_SYSTEM_PACKAGES=1 \
+    UV_NO_CACHE=1 \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_ENABLE_HF_TRANSFER=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git zstd unzip ffmpeg rclone xvfb \
+    libgl1 libglib2.0-0 libegl1 libxrender1 libxext6 libsm6 libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# 1. ComfyUI + top 2026/2027 open-model custom nodes (Image + Video + GGUF + Manager)
+RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /opt/comfyui \
+ && git clone --depth 1 https://github.com/Comfy-Org/ComfyUI-Manager.git /opt/comfyui/custom_nodes/ComfyUI-Manager \
+ && git clone --depth 1 https://github.com/city96/ComfyUI-GGUF.git /opt/comfyui/custom_nodes/ComfyUI-GGUF \
+ && git clone --depth 1 https://github.com/kijai/ComfyUI-KJNodes.git /opt/comfyui/custom_nodes/ComfyUI-KJNodes \
+ && git clone --depth 1 https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git /opt/comfyui/custom_nodes/ComfyUI-VideoHelperSuite \
+ && git clone --depth 1 https://github.com/kijai/ComfyUI-WanVideoWrapper.git /opt/comfyui/custom_nodes/ComfyUI-WanVideoWrapper \
+ && git clone --depth 1 https://github.com/Lightricks/ComfyUI-LTXVideo.git /opt/comfyui/custom_nodes/ComfyUI-LTXVideo
+
+# 2. Pre-stage top open-source Image-to-3D PBR engines (TRELLIS.2 & Hunyuan3D-2)
+RUN git clone --depth 1 https://github.com/microsoft/TRELLIS.2.git /opt/TRELLIS.2 \
+ && git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git /opt/Hunyuan3D-2
+
+# 3. Install ComfyUI + Diffusers + SageAttention + 3D mesh/PBR deps while keeping CUDA 13.0 Blackwell PyTorch
+RUN grep -viE '^(torch|torchvision|torchaudio)([=<>!~ ].*)?$' /opt/comfyui/requirements.txt > /tmp/comfy_reqs.txt \
+ && uv pip install --python "$(which python)" --no-cache -r /tmp/comfy_reqs.txt \
+ && uv pip install --python "$(which python)" --no-cache \
+    "diffusers>=0.44" \
+    "transformers>=5.0" \
+    "accelerate" \
+    "peft>=0.18" \
+    "bitsandbytes" \
+    "safetensors" \
+    "sentencepiece" \
+    "sageattention==1.0.6" \
+    "spandrel" \
+    "gguf" \
+    "einops" \
+    "ftfy" \
+    "omegaconf" \
+    "opencv-python-headless" \
+    "imageio[ffmpeg]" \
+    "av" \
+    "trimesh" \
+    "pygltflib" \
+    "open3d==0.20.0" \
+    "gradio" \
+    "fastapi" \
+    "uvicorn" \
+    "huggingface_hub[hf_transfer]" \
+ && rm -f /tmp/comfy_reqs.txt
+
+COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
+COPY common/pull-5090-model.sh /usr/local/bin/pull-5090-model
+RUN chmod +x /opt/wave-entrypoint.sh /usr/local/bin/pull-5090-model
+
+RUN python -c "import torch, diffusers, transformers, accelerate, peft, bitsandbytes, sageattention, spandrel, gguf, trimesh, open3d; print('OPEN_GEN_5090_OK', torch.__version__)" \
+ && python -m py_compile /opt/comfyui/main.py \
+ && ffmpeg -version | head -n 1
+
+WORKDIR /workspace
+EXPOSE 8188
+ENTRYPOINT ["/opt/wave-entrypoint.sh"]
+CMD ["/bin/bash"]

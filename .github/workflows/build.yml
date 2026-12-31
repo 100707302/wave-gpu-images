@@ -10,16 +10,22 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Image target to build (all | physics-mpm | octane-render | rust-blood | limen-train)"
+        description: "Image target to build (all | new-5 | individual image name)"
         required: true
         default: "all"
         type: choice
         options:
           - all
+          - new-5
           - physics-mpm
           - octane-render
           - rust-blood
           - limen-train
+          - 3dgs-5090
+          - 3dgs-pro6000
+          - video-sr
+          - omni-expand
+          - open-gen-5090
 
 permissions:
   contents: read
@@ -34,22 +40,61 @@ jobs:
         image:
           - name: physics-mpm
             dockerfile: docker/Dockerfile.physics-mpm
+            group: core
           - name: octane-render
             dockerfile: docker/Dockerfile.octane-render
+            group: core
           - name: rust-blood
             dockerfile: docker/Dockerfile.rust-blood
+            group: core
           - name: limen-train
             dockerfile: docker/Dockerfile.limen-train
+            group: core
+          - name: 3dgs-5090
+            dockerfile: docker/Dockerfile.3dgs-5090
+            group: new-5
+          - name: 3dgs-pro6000
+            dockerfile: docker/Dockerfile.3dgs-pro6000
+            group: new-5
+          - name: video-sr
+            dockerfile: docker/Dockerfile.video-sr
+            group: new-5
+          - name: omni-expand
+            dockerfile: docker/Dockerfile.omni-expand
+            group: new-5
+          - name: open-gen-5090
+            dockerfile: docker/Dockerfile.open-gen-5090
+            group: new-5
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
       - name: Check target filter
         id: filter
         run: |
-          TARGET="${{ github.event.inputs.target || 'all' }}"
-          if [[ "$TARGET" == "all" || "$TARGET" == "${{ matrix.image.name }}" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          EVENT="${{ github.event_name }}"
+          TARGET="${{ github.event.inputs.target || '' }}"
+          NAME="${{ matrix.image.name }}"
+          GROUP="${{ matrix.image.group }}"
+          DF="${{ matrix.image.dockerfile }}"
+
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$TARGET" == "all" || "$TARGET" == "$NAME" || ("$TARGET" == "new-5" && "$GROUP" == "new-5") ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            # On push: rebuild only images whose Dockerfile (or shared entrypoint) changed
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "$DF")
+            if echo "$CHANGED" | grep -qxF "$DF" || echo "$CHANGED" | grep -qxF "common/wave-entrypoint.sh"; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Free runner disk space (~28GB) for GPU container builds
@@ -59,10 +104,6 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
           sudo docker system prune -af || true
           df -h /
-
-      - name: Checkout repository
-        if: steps.filter.outputs.run == 'true'
-        uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         if: steps.filter.outputs.run == 'true'

@@ -1,0 +1,66 @@
+# syntax=docker/dockerfile:1.7
+# Open-Source "Starlight-Class" Diffusion Video & Image Super-Resolution Image (RTX 5090 / PRO 6000)
+# Core stack: ComfyUI (native SeedVR2 3B/7B Int8/FP16) + FlashVSR+ (ICLR 2027 untiled 4K VSR)
+#           + NJU-PCALab/STAR (ICCV 2025 academic root of Starlight) + ByteDance SeedVR + Spandrel + FFmpeg
+FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_BREAK_SYSTEM_PACKAGES=1 \
+    UV_NO_CACHE=1 \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_ENABLE_HF_TRANSFER=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git zstd unzip ffmpeg rclone \
+    libgl1 libglib2.0-0 libegl1 libxrender1 libxext6 libsm6 libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# 1. Clone ComfyUI (includes native SeedVR2 video/image super-resolution nodes & templates) + essential video nodes
+RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /opt/comfyui \
+ && git clone --depth 1 https://github.com/Comfy-Org/ComfyUI-Manager.git /opt/comfyui/custom_nodes/ComfyUI-Manager \
+ && git clone --depth 1 https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git /opt/comfyui/custom_nodes/ComfyUI-VideoHelperSuite \
+ && git clone --depth 1 https://github.com/city96/ComfyUI-GGUF.git /opt/comfyui/custom_nodes/ComfyUI-GGUF \
+ && git clone --depth 1 https://github.com/kijai/ComfyUI-KJNodes.git /opt/comfyui/custom_nodes/ComfyUI-KJNodes
+
+# 2. Clone open-source Starlight-class VSR repositories (FlashVSR+, SeedVR2, NJU-PCALab/STAR)
+RUN git clone --depth 1 https://github.com/OpenImagingLab/FlashVSR_Plus.git /opt/FlashVSR_Plus \
+ && git clone --depth 1 https://github.com/ByteDance-Seed/SeedVR.git /opt/SeedVR \
+ && git clone --depth 1 https://github.com/NJU-PCALab/STAR.git /opt/STAR
+
+# 3. Install ComfyUI + VSR runtime dependencies while keeping base PyTorch CUDA 13.0 Blackwell intact
+RUN grep -viE '^(torch|torchvision|torchaudio)([=<>!~ ].*)?$' /opt/comfyui/requirements.txt > /tmp/comfy_reqs.txt \
+ && uv pip install --python "$(which python)" --no-cache -r /tmp/comfy_reqs.txt \
+ && uv pip install --python "$(which python)" --no-cache \
+    "diffusers>=0.40" \
+    "transformers>=5.0" \
+    "accelerate" \
+    "peft>=0.18" \
+    "omegaconf>=2.3.0" \
+    "rotary-embedding-torch>=0.5.3" \
+    "spandrel" \
+    "gguf" \
+    "einops>=0.8" \
+    "imageio>=2.37" \
+    "imageio-ffmpeg>=0.6" \
+    "opencv-python-headless" \
+    "sageattention==1.0.6" \
+    "huggingface_hub[hf_transfer]" \
+    "matplotlib" \
+    "scikit-image" \
+ && rm -f /tmp/comfy_reqs.txt
+
+COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
+COPY common/pull-vsr-models.sh /usr/local/bin/pull-vsr-models
+RUN chmod +x /opt/wave-entrypoint.sh /usr/local/bin/pull-vsr-models
+
+RUN python -c "import torch, diffusers, transformers, spandrel, einops, cv2, av, gguf, sageattention; print('VIDEO_SR_OK', torch.__version__)" \
+ && python -m py_compile /opt/comfyui/main.py \
+ && ffmpeg -version | head -n 1
+
+WORKDIR /workspace
+EXPOSE 8188
+ENTRYPOINT ["/opt/wave-entrypoint.sh"]
+CMD ["/bin/bash"]

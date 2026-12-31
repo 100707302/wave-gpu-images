@@ -4,9 +4,9 @@ TARGET="${1:-all}"
 REPO="100707302/wave-gpu-images"
 
 case "$TARGET" in
-  all|physics-mpm|octane-render|rust-blood|limen-train) ;;
+  all|new-5|physics-mpm|octane-render|rust-blood|limen-train|3dgs-5090|3dgs-pro6000|video-sr|omni-expand|open-gen-5090) ;;
   *)
-    echo "Usage: $0 [all|physics-mpm|octane-render|rust-blood|limen-train]"
+    echo "Usage: $0 [all|new-5|physics-mpm|octane-render|rust-blood|limen-train|3dgs-5090|3dgs-pro6000|video-sr|omni-expand|open-gen-5090]"
     exit 1
     ;;
 esac
