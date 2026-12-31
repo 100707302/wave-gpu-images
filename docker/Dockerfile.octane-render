@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 libglu1-mesa libegl1 libgbm1 \
     libxi6 libxrender1 libxkbcommon0 libsm6 libxcursor1 libxinerama1 libxrandr2 libxxf86vm1 \
     libfontconfig1 libxcomposite1 libxdamage1 libxfixes3 libxtst6 libgomp1 \
-    openvdb-tools \
+ && (apt-get install -y --no-install-recommends libopenvdb-tools || true) \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv

@@ -3,7 +3,7 @@
 FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    UV_SYSTEM_PYTHON=1 \
+    UV_BREAK_SYSTEM_PACKAGES=1 \
     UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1 \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 # Training + System-One Decision Model + ONNX export + PhysicsNeMo AI physics surrogates
-RUN uv pip install --no-cache \
+RUN uv pip install --python "$(which python)" --no-cache \
     "transformers>=5.0" \
     "peft>=0.20" \
     "trl" \
@@ -38,7 +38,7 @@ RUN uv pip install --no-cache \
 # Clone open-source System-One Decision Model reference (jaredpalmer/kev, Apache/MIT) & ComfyUI
 RUN git clone --depth 1 https://github.com/jaredpalmer/kev.git /opt/kev \
  && git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /opt/comfyui \
- && uv pip install --no-cache -r /opt/comfyui/requirements.txt || true
+ && uv pip install --python "$(which python)" --no-cache -r /opt/comfyui/requirements.txt || true
 
 COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
 RUN chmod +x /opt/wave-entrypoint.sh

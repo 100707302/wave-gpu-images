@@ -1,16 +1,10 @@
 # syntax=docker/dockerfile:1.7
-# Stage 1: Build standalone Rust SplashSurf binary (SPH/MPM particles -> watertight mesh)
-FROM rust:slim-bookworm AS splashsurf-builder
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev \
- && rm -rf /var/lib/apt/lists/*
-RUN cargo install --locked splashsurf --version 0.15.0
-
-# Stage 2: Lean CUDA 13.0 PyTorch GPU Multi-Physics + Dynamic 3DGS image
+# Lean CUDA 13.0 PyTorch GPU Multi-Physics + Dynamic 3DGS image
 # Compatible with CUDA 13.0 / 13.2 / 13.4 / 13.5 RTX 5090 & PRO 6000 96G hosts
 FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    UV_SYSTEM_PYTHON=1 \
+    UV_BREAK_SYSTEM_PACKAGES=1 \
     UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1 \
     NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video
@@ -19,16 +13,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git zstd unzip ffmpeg rclone \
     xvfb libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libglu1-mesa \
     libxrender1 libxi6 libxkbcommon0 libsm6 libxext6 libgomp1 \
-    openvdb-tools \
+ && (apt-get install -y --no-install-recommends libopenvdb-tools || true) \
  && rm -rf /var/lib/apt/lists/*
 
-# Install uv for ultra-fast deterministic installs
+# Install uv and reuse prebuilt SplashSurf 0.15.0 binary from wave-rust-blood (saves 8 min build!)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-COPY --from=splashsurf-builder /usr/local/cargo/bin/splashsurf /usr/local/bin/splashsurf
+COPY --from=ghcr.io/100707302/wave-rust-blood:latest /usr/local/cargo/bin/splashsurf /usr/local/bin/splashsurf
 
 # Core GPU multi-physics + differentiable rendering + 3DGS + watertight geometry
 # Note: genesis-world pulls torch-compatible runtime; keep base torch intact
-RUN uv pip install --no-cache \
+RUN uv pip install --python "$(which python)" --no-cache \
     "warp-lang==1.20.1" \
     "newton==1.9.0" \
     "genesis-world==1.7.0" \
