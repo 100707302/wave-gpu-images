@@ -15,6 +15,7 @@ ENV CUDA_VERSION=12.8.1 \
     MAX_JOBS=4 \
     UV_NO_CACHE=1 \
     UV_LINK_MODE=copy \
+    UV_INDEX_STRATEGY=unsafe-best-match \
     PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -57,7 +58,7 @@ RUN uv pip install --python /opt/venvs/pro6000/bin/python --no-cache \
     "tensorly" \
     "plyfile" \
     "mediapy" \
-    "torchmetrics==1.8.2" \
+    "torchmetrics>=1.4" \
     "opencv-python-headless" \
     "imageio[ffmpeg]" \
     "matplotlib" \
@@ -75,12 +76,12 @@ RUN uv pip install --python /opt/venvs/pro6000/bin/python --no-cache \
 # 3. Compile CUDA 12.8 Blackwell extensions: diff-gaussian-rasterization, simple-knn, fused-ssim, fused-bilagrid, ppisp
 RUN git clone --recursive https://github.com/graphdeco-inria/diff-gaussian-rasterization.git /tmp/diff-gs \
  && cd /tmp/diff-gs && git checkout 59f5f77e3ddbac3ed9db93ec2cfe99ed6c5d121d && git submodule update --init --recursive \
- && uv pip install --python /opt/venvs/pro6000/bin/python --no-cache --no-build-isolation -c /opt/venvs/pro6000/constraints.txt . \
+ && uv pip install --python /opt/venvs/pro6000/bin/python --no-cache --no-build-isolation --extra-index-url https://download.pytorch.org/whl/cu128 -c /opt/venvs/pro6000/constraints.txt . \
  && git clone --recursive https://github.com/yzslab/simple-knn.git /tmp/simple-knn \
  && cd /tmp/simple-knn && git checkout 44f764299fa305faf6ec5ebd99939e0508331503 \
  && (grep -q '<cfloat>' simple_knn.cu || sed -i '1i #include <cfloat>' simple_knn.cu) \
- && uv pip install --python /opt/venvs/pro6000/bin/python --no-cache --no-build-isolation -c /opt/venvs/pro6000/constraints.txt . \
- && uv pip install --python /opt/venvs/pro6000/bin/python --no-cache --no-build-isolation -c /opt/venvs/pro6000/constraints.txt \
+ && uv pip install --python /opt/venvs/pro6000/bin/python --no-cache --no-build-isolation --extra-index-url https://download.pytorch.org/whl/cu128 -c /opt/venvs/pro6000/constraints.txt . \
+ && uv pip install --python /opt/venvs/pro6000/bin/python --no-cache --no-build-isolation --extra-index-url https://download.pytorch.org/whl/cu128 -c /opt/venvs/pro6000/constraints.txt \
     "git+https://github.com/rahul-goel/fused-ssim@1272e21a282342e89537159e4bad508b19b34157" \
     "git+https://github.com/harry7557558/fused-bilagrid@49f0ef06c9f81810fb9b5dd9027cf1844950cc16" \
     "ppisp @ git+https://github.com/nv-tlabs/ppisp@v1.2.1" \
