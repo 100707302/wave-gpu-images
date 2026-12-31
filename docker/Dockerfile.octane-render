@@ -1,0 +1,57 @@
+# syntax=docker/dockerfile:1.7
+# Lean OctaneRender Prime 2026 Headless Pipeline + Blender 5.2.2 LTS (No Cycles focus)
+# + ZOZO Contact Solver + Free GPU Fire/Smoke (OpenBillow on NVIDIA Warp & Continuum Flow)
+FROM nvidia/cuda:12.9.2-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_NO_CACHE=1 \
+    PYTHONUNBUFFERED=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility,video
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git zstd xz-utils unzip ffmpeg rclone python3 python3-venv \
+    xvfb vulkan-tools libvulkan1 mesa-vulkan-drivers \
+    libgl1 libglu1-mesa libegl1 libgbm1 \
+    libxi6 libxrender1 libxkbcommon0 libsm6 libxcursor1 libxinerama1 libxrandr2 libxxf86vm1 \
+    libfontconfig1 libxcomposite1 libxdamage1 libxfixes3 libxtst6 libgomp1 \
+    openvdb-tools \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# 1. Blender 5.2.2 LTS (default /usr/local/bin/blender & blender-oc: matches Octane 2026 Prime)
+#    + Blender 5.3.1 (/usr/local/bin/blender53: latest OpenVDB / GeoNodes headless sculpting)
+RUN mkdir -p /opt/blender /opt/addons /opt/octane \
+ && curl -fsSL "https://download.blender.org/release/Blender5.2/blender-5.2.2-linux-x64.tar.xz" \
+    | tar -xJ -C /opt/blender \
+ && curl -fsSL "https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz" \
+    | tar -xJ -C /opt/blender \
+ && ln -sf /opt/blender/blender-5.2.2-linux-x64/blender /usr/local/bin/blender \
+ && ln -sf /opt/blender/blender-5.2.2-linux-x64/blender /usr/local/bin/blender-oc \
+ && ln -sf /opt/blender/blender-5.3.1-linux-x64/blender /usr/local/bin/blender53
+
+# 2. ZOZO Contact Solver (PPF GPU contact/cloth physics)
+RUN curl -fsSL -o /tmp/zozo.zip \
+    "https://github.com/st-tech/ppf-contact-solver/releases/download/addon-2026-12-31-1823/ppf_contact_solver_2026_12_31_1823.zip" \
+ && unzip -oq /tmp/zozo.zip -d /opt/addons/zozo-solver \
+ && rm -f /tmp/zozo.zip
+
+# 3. Free Open-Source GPU Fire/Smoke Solvers:
+#    - OpenBillow (GPL, runs on NVIDIA Warp GPU -> exports OpenVDB to Octane!)
+#    - Continuum Flow (GPL, CUDA node fire/smoke for Blender, 20x faster than CPU Mantaflow)
+RUN git clone --depth 1 https://github.com/OpenBillow/openbillow-public.git /opt/addons/openbillow \
+ && git clone --depth 1 https://github.com/lutzr2000/Continuum_Flow.git /opt/addons/continuum-flow \
+ && uv venv /opt/venvs/fire-gpu \
+ && uv pip install --python /opt/venvs/fire-gpu/bin/python --no-cache \
+    "warp-lang==1.20.1" "numpy" "scipy" "trimesh" "pillow" "imageio[ffmpeg]"
+
+COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
+RUN chmod +x /opt/wave-entrypoint.sh
+
+RUN blender --version | head -n 2 \
+ && blender53 --version | head -n 2 \
+ && /opt/venvs/fire-gpu/bin/python -c "import warp; print('OPENBILLOW_WARP_OK', warp.__version__)"
+
+WORKDIR /workspace
+ENTRYPOINT ["/opt/wave-entrypoint.sh"]
+CMD ["/bin/bash"]

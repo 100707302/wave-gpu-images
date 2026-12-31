@@ -1,0 +1,58 @@
+# syntax=docker/dockerfile:1.7
+# Lean Rust 2026 GPU Dynamics (CubeCL/Burn/wgpu/Fidget/Rapier3D/SplashSurf) + Blood 0.0.28
+FROM nvidia/cuda:12.9.2-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    BLOOD_HOME=/opt/blood \
+    PATH="/opt/blood/bin:/usr/local/cargo/bin:${PATH}" \
+    NVIDIA_DRIVER_CAPABILITIES=compute,graphics,utility
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git zstd unzip build-essential pkg-config libssl-dev \
+    clang lld llvm binaryen rclone \
+    libvulkan1 mesa-vulkan-drivers vulkan-tools libegl1 libgl1 \
+ && rm -rf /var/lib/apt/lists/*
+
+# Install Rust stable + wasm32 target + wasm-pack + naga-cli + splashsurf
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal \
+ && rustup target add wasm32-unknown-unknown \
+ && cargo install --locked wasm-pack \
+ && cargo install --locked naga-cli --version 31.0.1 \
+ && cargo install --locked splashsurf --version 0.15.0 \
+ && rm -rf /usr/local/cargo/registry/src /tmp/*
+
+# Pre-warm Cargo registry cache for core 2026 Wave Rust dynamics crates
+RUN mkdir -p /opt/wave-rust-seed/src \
+ && printf 'fn main() {}\n' > /opt/wave-rust-seed/src/main.rs \
+ && cat <<'EOF' > /opt/wave-rust-seed/Cargo.toml
+[package]
+name = "wave-rust-seed"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cubecl = "0.11.4"
+burn = { version = "0.22.1", default-features = false, features = ["ndarray", "wgpu"] }
+wgpu = "31.0.1"
+fidget = "0.6.0"
+rapier3d = "0.36.1"
+EOF
+RUN cd /opt/wave-rust-seed && cargo fetch && rm -rf /opt/wave-rust-seed/target
+
+# Install Blood 0.0.28 (anomalyco/blood)
+RUN mkdir -p /opt/blood \
+ && HOME=/opt/blood curl -fsSL https://blood-lang.org/install.sh | HOME=/opt/blood sh \
+ && ln -sf /opt/blood/.blood/bin/blood /opt/blood/bin/blood 2>/dev/null || true \
+ && if [ -x /opt/blood/.blood/bin/blood ]; then mkdir -p /opt/blood/bin && ln -sf /opt/blood/.blood/bin/blood /opt/blood/bin/blood; fi
+
+COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
+RUN chmod +x /opt/wave-entrypoint.sh
+
+RUN rustc --version && cargo --version && wasm-opt --version && naga --version && splashsurf --version \
+ && (blood --version || echo "blood path check: $(find /opt/blood -maxdepth 4 -name blood 2>/dev/null)")
+
+WORKDIR /workspace
+ENTRYPOINT ["/opt/wave-entrypoint.sh"]
+CMD ["/bin/bash"]

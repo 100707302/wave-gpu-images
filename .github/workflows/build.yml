@@ -1,0 +1,102 @@
+name: Build and Push Wave Modular GPU Images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/**"
+      - "common/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Image target to build (all | physics-mpm | octane-render | rust-blood | limen-train)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - physics-mpm
+          - octane-render
+          - rust-blood
+          - limen-train
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: physics-mpm
+            dockerfile: docker/Dockerfile.physics-mpm
+          - name: octane-render
+            dockerfile: docker/Dockerfile.octane-render
+          - name: rust-blood
+            dockerfile: docker/Dockerfile.rust-blood
+          - name: limen-train
+            dockerfile: docker/Dockerfile.limen-train
+
+    steps:
+      - name: Check target filter
+        id: filter
+        run: |
+          TARGET="${{ github.event.inputs.target || 'all' }}"
+          if [[ "$TARGET" == "all" || "$TARGET" == "${{ matrix.image.name }}" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free runner disk space (~28GB) for GPU container builds
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
+          sudo docker system prune -af || true
+          df -h /
+
+      - name: Checkout repository
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          DATE=$(date -u +%Y%m%d)
+          SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          REPO="ghcr.io/${OWNER}/wave-${{ matrix.image.name }}"
+          echo "tags=${REPO}:latest,${REPO}:${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+          echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push ${{ matrix.image.name }}
+        if: steps.filter.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.image.dockerfile }}
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
+          provenance: false
+          sbom: false

@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1.7
+# Lean LIMEN Decision Model Training (Qwen3 / Kev / Reranker / ONNX) + PhysicsNeMo + ComfyUI
+FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_SYSTEM_PYTHON=1 \
+    UV_NO_CACHE=1 \
+    PYTHONUNBUFFERED=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git zstd unzip ffmpeg rclone build-essential \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# Training + System-One Decision Model + ONNX export + PhysicsNeMo AI physics surrogates
+RUN uv pip install --no-cache \
+    "transformers>=5.0" \
+    "peft>=0.20" \
+    "trl" \
+    "accelerate" \
+    "datasets" \
+    "bitsandbytes" \
+    "sentence-transformers" \
+    "scikit-learn" \
+    "scipy" \
+    "onnx>=1.20" \
+    "onnxruntime-gpu" \
+    "fastapi" \
+    "uvicorn" \
+    "nvidia-physicsnemo==2.3.0" \
+    "warp-lang==1.20.1" \
+    "diffusers" \
+    "safetensors" \
+    "huggingface_hub[hf_transfer]"
+
+# Clone open-source System-One Decision Model reference (jaredpalmer/kev, Apache/MIT) & ComfyUI
+RUN git clone --depth 1 https://github.com/jaredpalmer/kev.git /opt/kev \
+ && git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /opt/comfyui \
+ && uv pip install --no-cache -r /opt/comfyui/requirements.txt || true
+
+COPY common/wave-entrypoint.sh /opt/wave-entrypoint.sh
+RUN chmod +x /opt/wave-entrypoint.sh
+
+RUN python -c "import torch, transformers, peft, onnx, onnxruntime, physicsnemo, warp; print('LIMEN_TRAIN_OK')"
+
+WORKDIR /workspace
+ENTRYPOINT ["/opt/wave-entrypoint.sh"]
+CMD ["/bin/bash"]
